@@ -1,0 +1,10 @@
+langchain
+langchain-openai
+langgraph
+python-dotenv
+openai
+faiss-cpu
+langchain-community
+
+fastapi
+uvicorn[standard]

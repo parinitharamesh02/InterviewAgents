@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Convergent-style Voice Interview</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 800px; margin: 2rem auto; }
+    textarea { width: 100%; height: 180px; }
+    button { padding: 0.5rem 1rem; margin-right: 0.5rem; }
+    .question { font-weight: 600; margin: 1rem 0; }
+    .scores { white-space: pre; font-family: monospace; background: #f5f5f5; padding: 0.5rem; }
+    .status { margin-top: 0.5rem; font-size: 0.9rem; color: #555; }
+  </style>
+</head>
+<body>
+  <h1>Voice Interview Simulator</h1>
+
+  <button id="startInterviewBtn">Start Interview</button>
+  <button id="recordBtn" disabled>🎙️ Start Recording</button>
+
+  <div class="status" id="status"></div>
+
+  <div class="question" id="question"></div>
+
+  <h3>Conversation Log</h3>
+  <textarea id="log" readonly></textarea>
+
+  <h3>Scores</h3>
+  <div class="scores" id="scores"></div>
+
+  <h3>Coaching</h3>
+  <div id="coaching"></div>
+
+  <script>
+    const API_BASE = "http://127.0.0.1:8000";
+
+    let sessionId = null;
+    let mediaRecorder = null;
+    let chunks = [];
+    let recording = false;
+
+    const startInterviewBtn = document.getElementById("startInterviewBtn");
+    const recordBtn = document.getElementById("recordBtn");
+    const statusEl = document.getElementById("status");
+    const questionEl = document.getElementById("question");
+    const logEl = document.getElementById("log");
+    const scoresEl = document.getElementById("scores");
+    const coachingEl = document.getElementById("coaching");
+
+    function appendLog(line) {
+      logEl.value += line + "\n";
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    async function startInterview() {
+      statusEl.textContent = "Starting interview...";
+      const res = await fetch(`${API_BASE}/interview/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          description: "Mock interview for an AI/LLM Engineer focusing on multi-agent systems and real-time voice pipelines."
+        })
+      });
+      const data = await res.json();
+      sessionId = data.session_id;
+      questionEl.textContent = data.opening_question || "(waiting for first question...)";
+      appendLog("Interviewer: " + questionEl.textContent);
+      statusEl.textContent = `Session started (mode: ${data.mode}, persona: ${data.persona})`;
+      recordBtn.disabled = false;
+    }
+
+    async function initMedia() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        alert("getUserMedia not supported in this browser.");
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorder = new MediaRecorder(stream);
+
+      mediaRecorder.ondataavailable = (e) => {
+        chunks.push(e.data);
+      };
+
+      mediaRecorder.onstop = async () => {
+        const blob = new Blob(chunks, { type: "audio/webm" });
+        chunks = [];
+        statusEl.textContent = "Uploading audio...";
+        await sendAudio(blob);
+      };
+    }
+
+    async function sendAudio(blob) {
+      if (!sessionId) {
+        alert("Start an interview first.");
+        return;
+      }
+      const formData = new FormData();
+      formData.append("session_id", sessionId);
+      formData.append("audio", blob, "answer.webm");
+
+      const res = await fetch(`${API_BASE}/interview/answer-audio`, {
+        method: "POST",
+        body: formData
+      });
+
+      const data = await res.json();
+
+      // transcript from backend (what Whisper heard)
+      if (data.transcript) {
+        appendLog("You: " + data.transcript);
+      }
+
+      if (data.question) {
+        questionEl.textContent = data.question;
+        appendLog("Interviewer: " + data.question);
+      } else {
+        questionEl.textContent = "(Interview finished)";
+      }
+
+      // scores
+      const scores = data.scores || {};
+      const lines = [];
+      for (const [k, v] of Object.entries(scores)) {
+        lines.push(`${k}: ${v.toFixed(1)}`);
+      }
+      scoresEl.textContent = lines.join("\n");
+
+      coachingEl.textContent = data.coaching || "";
+
+      statusEl.textContent = `Mode: ${data.mode} | done: ${data.done}`;
+    }
+
+    startInterviewBtn.addEventListener("click", async () => {
+      await startInterview();
+      if (!mediaRecorder) {
+        await initMedia();
+      }
+    });
+
+    recordBtn.addEventListener("click", async () => {
+      if (!mediaRecorder) {
+        await initMedia();
+      }
+
+      if (!recording) {
+        mediaRecorder.start();
+        recording = true;
+        recordBtn.textContent = "⏹ Stop Recording";
+        statusEl.textContent = "Recording... talk now!";
+      } else {
+        mediaRecorder.stop();
+        recording = false;
+        recordBtn.textContent = "🎙️ Start Recording";
+        statusEl.textContent = "Processing answer...";
+      }
+    });
+  </script>
+</body>
+</html>
+
